@@ -41,12 +41,24 @@ never populating DateExpires at all (left blank). Every row this script
 writes now sets VACCINATIONDUEDATE to the given date itself and
 VACCINATIONEXPIRESDATE to DaySmart's dueDate.
 
-ISACTIVE BUG FIX (found during the field-mapping review, 2026-09-04): a
-DaySmart reminder can be superseded/cancelled (isActive: false, with a
-deleteAt timestamp) while a replacement reminder for the same vaccine
-exists alongside it. Only isActive: true reminders are synced -- the old
-data-integrity script did not check this and would have synced cancelled
-duplicate rows.
+ISACTIVE FILTER ADDED THEN REMOVED (2026-09-04, reverted 2026-09-21) --
+ROOT CAUSE CONFIRMED WRONG: the 2026-09-04 fix assumed isActive: false
+(with a deleteAt timestamp) meant "cancelled/erroneous duplicate," and
+only synced isActive: true reminders. A live investigation (Spicy Mac,
+S2026538) proved this wrong: DaySmart sets isActive: false + deleteAt on
+a reminder the moment the NEXT reminder in the same multi-dose series is
+created -- every dose in a series (e.g. a kitten's FVRCP given 08/21,
+then again 09/04, then again 09/18) gets its OWN real, distinct
+givenDate, but only the LATEST reminder in the chain stays isActive:
+true. Each prior reminder's deleteAt exactly equals the next reminder's
+createAt -- confirmed from raw DaySmart JSON, not inferred. The filter
+was silently dropping every earlier real dose in any series shelter-
+wide, at scale, not just for this one animal. Now this script syncs
+every reminder with a real givenDate regardless of isActive -- a
+reminder never given is already excluded by the givenDate check above,
+and true same-date duplicates are still caught by the DUPLICATE CHECK
+below (same animal, same resolved type, given date within 1 day), so
+isActive was never actually needed as a safety net for real duplicates.
 
 DUPLICATE CHECK: before writing, this script reads ASM's existing
 vaccination records via ASM_VACCINATION_REPORT_TITLE (see SETUP) and skips
@@ -271,8 +283,10 @@ def build_rows(
         given_date = r.get("givenDate", "")
         if not given_date:
             continue
-        if not r.get("isActive", False):
-            continue  # cancelled/superseded reminder -- see ISACTIVE BUG FIX above
+        # isActive deliberately NOT checked here -- see ISACTIVE FILTER
+        # ADDED THEN REMOVED in the module docstring. A given reminder that's
+        # isActive: false just means a later reminder in the same dose
+        # series has since been created; it's still a real, distinct dose.
 
         patient_id = (r.get("patient") or {}).get("id", "")
         patient = patients_by_id.get(patient_id)
