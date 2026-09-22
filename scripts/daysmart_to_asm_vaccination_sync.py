@@ -94,21 +94,29 @@ SQL/Advanced type, no criteria) with these exact titles:
   full-record overwrite, not a partial patch. This script's own
   duplicate check only uses VaccinationType/DateGiven/DateExpires.)
 
-MATCH-AND-UPDATE (added 2026-09-17): previously, a DaySmart reminder that
-matched an existing ASM record (same type, given date within 1 day) was
-always just skipped, even if that ASM record was missing information
-DaySmart has -- most notably DateExpires, which every record written
-before the 2026-09-12 fix has blank. Now, a match whose ASM DateExpires
-is blank gets enriched via update_vaccination() instead of skipped outright,
-filling in DateExpires from DaySmart's dueDate. Nothing else about a
-matched record is touched. NOT YET LIVE-VERIFIED: ASM's vaccination-delete
-endpoint on this account has failed with a server error on every attempt
-regardless of permissions or record; the update endpoint (same
-"animal_vaccination" class, different mode) is inferred correct by
-analogy to the confirmed-working "animal" endpoint's mode=save, but
-carries the same risk of hitting whatever is wrong with this endpoint on
-this ASM instance. Test on one real record and verify before trusting it
-at scale.
+MATCH-AND-UPDATE (added 2026-09-17, live writes DISABLED 2026-09-22):
+previously, a DaySmart reminder that matched an existing ASM record (same
+type, given date within 1 day) was always just skipped, even if that ASM
+record was missing information DaySmart has -- most notably DateExpires,
+which every record written before the 2026-09-12 fix has blank. A match
+whose ASM DateExpires is blank is identified as needing enrichment
+(filling in DateExpires from DaySmart's dueDate); nothing else about a
+matched record would be touched.
+
+CONFIRMED BROKEN IN PRODUCTION (2026-09-22): ASM's "animal_vaccination"
+mode=save endpoint (common.asm.update_vaccination()) has failed with the
+same generic HTTP 500 on every single attempt -- every diagnostic test AND
+the first real scheduled run after this feature went live (18/18 enrich
+attempts failed, while the same run's 162 new-record inserts via
+csv_import all succeeded fine). The endpoint is not usable on this ASM
+account in its current state. Rather than keep hammering it, live enrich
+writes are now disabled entirely: matches needing a DateExpires fill-in
+are only ever logged and included in the emailed report's "Needs manual
+DateExpires entry in ASM" section (see send_sync_report's needs_attention
+param in common/report.py) for someone to enter by hand in ASM's UI.
+common.asm.update_vaccination() is left in place, unused, in case ASM/
+ShelterManager support ever resolves whatever is wrong with this endpoint
+and it's worth re-enabling.
 
   "Vaccination Types (All)"  (ASM_VACCINATION_TYPES_REPORT_TITLE)
     SELECT ID, VaccinationType FROM vaccinationtype ORDER BY VaccinationType
@@ -393,31 +401,33 @@ def main():
     if args.live:
         asm.post_sync_cleanup(dry_run=False)
 
-    enriched, enrich_failed = [], 0
-    if enrich:
-        report_rows = [{k: v for k, v in u.items() if k != "record"} for u in enrich]
-        if not args.live:
-            log.info(
-                "[DRY RUN] Would enrich %d existing ASM record(s) with a missing DateExpires:\n%s",
-                len(enrich), _rows_to_csv(report_rows),
-            )
-            enriched = report_rows
-        else:
-            session = asm.login()
-            for u in enrich:
-                if asm.update_vaccination(session, u["record"], {"expires": u["new_expires"]}):
-                    enriched.append({k: v for k, v in u.items() if k != "record"})
-                else:
-                    enrich_failed += 1
-            log.info("Enriched %d / %d existing ASM record(s) with a missing DateExpires.", len(enriched), len(enrich))
+    # Live auto-update via asm.update_vaccination() is DISABLED -- see
+    # MATCH-AND-UPDATE / CONFIRMED BROKEN IN PRODUCTION in the module
+    # docstring. Every match needing a DateExpires fill-in is reported for
+    # manual entry instead, live run or not.
+    needs_attention = [{k: v for k, v in u.items() if k != "record"} for u in enrich]
+    if needs_attention:
+        log.info(
+            "%d existing ASM record(s) need DateExpires filled in manually in ASM "
+            "(live auto-update disabled -- see module docstring):\n%s",
+            len(needs_attention), _rows_to_csv(needs_attention),
+        )
 
     send_sync_report(
         FLOW_NAME,
         rows if ok else [],
         REPORT_TO,
         dry_run=not args.live,
-        send_failed=not ok or enrich_failed > 0,
+        send_failed=not ok,
         skipped_duplicates=skipped_dup + skipped_no_match,
+        needs_attention=needs_attention,
+        needs_attention_label="Needs manual DateExpires entry in ASM",
+        needs_attention_note=(
+            "These DaySmart records matched an existing ASM vaccination record that's "
+            "missing DateExpires. ASM's update endpoint is currently broken (server "
+            "error on every attempt), so this can't be filled in automatically -- "
+            "please enter NewDateExpires by hand on each record in ASM."
+        ),
     )
 
     log.info("=== %s complete at %s ===", FLOW_NAME, datetime.now(timezone.utc).isoformat())

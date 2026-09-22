@@ -50,6 +50,9 @@ def send_sync_report(
     written_label: str = "Written to ASM",
     skipped_label: str = "Skipped -- already present in ASM",
     skipped_note: str = "These matched an existing ASM record and were not re-sent.",
+    needs_attention: list[dict] | None = None,
+    needs_attention_label: str = "Needs manual attention",
+    needs_attention_note: str = "",
 ) -> None:
     """
     Email a report of what this run wrote (or would have, in dry run).
@@ -60,6 +63,11 @@ def send_sync_report(
     `written_label` names what the main table actually is -- most flows
     write to ASM, but asm_to_daysmart_create_patients.py writes to
     DaySmart, so this isn't hardcoded.
+    `needs_attention` is a separate optional callout (distinct from
+    skipped_duplicates) for rows that need a human to act on them directly
+    in ASM/DaySmart rather than just being informational -- e.g. the
+    vaccination sync's DateExpires enrichment matches, which can't be
+    written automatically because ASM's update endpoint is broken.
     """
     if not recipients:
         log.info("No report recipients configured -- skipping report email.")
@@ -96,6 +104,16 @@ def send_sync_report(
         """
         dup_text = f"\n{skipped_label} ({len(skipped_duplicates)}):\n{skipped_note}\n{_text_table(skipped_duplicates)}"
 
+    attn_html = ""
+    attn_text = ""
+    if needs_attention:
+        attn_html = f"""
+        <h3 style='color:#a60;margin-bottom:4px'>{needs_attention_label} ({len(needs_attention)})</h3>
+        <p style='color:#666;font-size:13px'>{needs_attention_note}</p>
+        {_html_table(needs_attention)}
+        """
+        attn_text = f"\n{needs_attention_label} ({len(needs_attention)}):\n{needs_attention_note}\n{_text_table(needs_attention)}"
+
     html_body = f"""
     <div style='font-family:Arial,sans-serif;max-width:820px;margin:0 auto'>
       <h2 style='color:#333'>{run_label}{flow_name}</h2>
@@ -104,6 +122,7 @@ def send_sync_report(
       <h3 style='color:#333;margin-bottom:4px'>{written_label} ({len(written_rows)})</h3>
       {_html_table(written_rows)}
       {dup_html}
+      {attn_html}
       <p style='color:#aaa;font-size:12px;margin-top:32px'>
         Every Pet Matters / Sun Cities 4 Paws -- automated sync
       </p>
@@ -116,6 +135,7 @@ def send_sync_report(
         f"{written_label} ({len(written_rows)}):",
         _text_table(written_rows),
         dup_text,
+        attn_text,
     ])
 
     resp = requests.post(
