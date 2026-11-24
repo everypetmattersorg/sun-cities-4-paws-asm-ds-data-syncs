@@ -22,6 +22,18 @@ Arizona time** (Arizona doesn't observe DST, so that's a fixed
 `16:00`/`00:00` UTC -- see the cron lines in each workflow file). Each can
 also be run manually via `workflow_dispatch` from the Actions tab.
 
+**`repo-keepalive.yml`** (added 2026-11-24): GitHub auto-disables every
+scheduled workflow in a repo after 60 days with no commit pushed to it --
+this actually happened on 2026-11-21 (60 days after the 2026-09-22 push),
+silently halting all six flows above for several days before anyone
+noticed, with no error or notification anywhere. This workflow makes one
+trivial real commit monthly (well under 60 days) purely to keep the
+repo's push-activity clock from ever reaching that limit, so none of the
+scheduled flows get disabled again just from a quiet stretch with no code
+changes. If a workflow is ever found disabled anyway, re-enabling it
+still requires a human click on "Enable workflow" in the GitHub UI --
+there's no API/automation path to do that part.
+
 **Vaccination sync was paused 2026-09-14 through 2026-09-21** while the
 shelter cleaned up the ~450 records written before the 2026-09-12
 date-mapping fix (`VACCINATIONDUEDATE` was being written to ASM's

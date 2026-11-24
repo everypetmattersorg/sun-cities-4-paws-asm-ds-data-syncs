@@ -1,0 +1,44 @@
+name: Repo Keepalive
+
+# Prevents GitHub's automatic 60-day-inactivity disable from silently
+# turning off every scheduled sync in this repo. That rule is tracked at
+# the REPOSITORY level by push/commit activity only -- not by workflow
+# runs -- so a long stretch with no real code changes (as happened
+# 2026-09-22 -> 2026-11-21) gets every scheduled workflow disabled at once,
+# with no error or notification; they just silently stop firing. Found
+# 2026-11-24 when all 6 live sync workflows had been disabled for several
+# days with nobody aware.
+#
+# This workflow makes one small real commit well under that 60-day window,
+# which resets the repo's inactivity clock for every scheduled workflow
+# here, this one included -- so it keeps itself (and everything else)
+# enabled indefinitely even if no other commits happen.
+
+on:
+  schedule:
+    # 1st of each month, 12:00 UTC -- comfortably under the 60-day limit
+    # even if a single run is ever missed.
+    - cron: "0 12 1 * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Record keepalive timestamp
+        run: |
+          mkdir -p .github
+          echo "Last keepalive run: $(date -u +"%Y-%m-%dT%H:%M:%SZ")" > .github/KEEPALIVE.md
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .github/KEEPALIVE.md
+          git commit -m "Keepalive: prevent 60-day scheduled-workflow auto-disable"
+          git push origin HEAD:main
