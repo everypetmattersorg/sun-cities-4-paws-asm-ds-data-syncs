@@ -172,7 +172,15 @@ def csv_import(rows: list[dict], description: str, live: bool) -> bool:
             "data": encoded,
             "encoding": "utf-8",
         },
-        timeout=60,
+        # Confirmed 2026-11-30: a 970-row medical-notes backfill timed out
+        # at the old 60s -- and a re-run's duplicate check (0 skipped)
+        # confirmed the batch genuinely never landed, not just a slow
+        # response after a successful write. Prior batches (e.g. 162 rows
+        # in ~11s) scale to roughly 970 rows landing right at 60s, so this
+        # was a real margin problem, not a hung request. 300s covers that
+        # with room to spare while every normal day-to-day batch (tens of
+        # rows) still returns in seconds.
+        timeout=300,
     )
     if resp.status_code == 200:
         result = resp.json()
