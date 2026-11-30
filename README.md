@@ -45,18 +45,19 @@ reminder in the same series is created, not when a dose is cancelled --
 confirmed from raw DaySmart JSON). Both are fixed and dry-run verified;
 the schedule has resumed.
 
-**Medical notes sync is currently disabled** (its `schedule:` trigger is
-removed, manual `workflow_dispatch` still works). A live data check found
-its `INCLUDE_TYPES` filter only matches DaySmart's real "Laboratory /
-Diagnostics" itemType -- pharmacy/prescription items (dewormers,
-antibiotics, pain meds -- roughly 37% of real non-vaccination invoice
-items in a live sample) are silently excluded, since DaySmart's real
-itemType for those is "Pharmacy", not "medication" as the filter checks
-for. The "dewormer"/"treatment"/"supplement"/"preventative" categories in
-`INCLUDE_TYPES` didn't match any real DaySmart itemType at all in that
-sample. Needs the filter fixed and re-verified before turning the schedule
-back on (re-add the `schedule:` block in
-`daysmart-to-asm-medical-notes-sync.yml`).
+**Medical notes sync's `INCLUDE_TYPES` filter was fixed 2026-11-30** (see
+INCLUDE_TYPES in the script's docstring for the full writeup) -- the
+original filter guessed at DaySmart category names that matched zero
+real items; the real categories are "Pharmacy" (dewormers, antibiotics,
+pain meds) and "Other Medical" (e.g. subcutaneous fluids), alongside the
+already-correct "Laboratory / Diagnostics" and "Dietary Products"/
+supplements. A dry run against live data now produces 970 rows (up from
+200 under the old filter) and has been spot-checked for data quality.
+**Its `schedule:` trigger is still removed pending confirmation on the
+one-time historical backfill** this will produce once enabled live --
+manual `workflow_dispatch` (dry run by default) still works. Re-add the
+`schedule:` block in `daysmart-to-asm-medical-notes-sync.yml` once ready
+to turn it back on.
 
 **Sterilization status is kept in sync in both directions**, with DaySmart
 winning whenever it has data of its own (see the two rows above): DaySmart
