@@ -1,10 +1,17 @@
 """
 DaySmart to ASM Medical Notes Data Sync
 ------------------------------------
-Pulls billed medical items from DaySmart /invoice-items (medications, labs/
-diagnostics, dewormers, treatments, supplements, preventatives -- spay/
-neuter is excluded, that's daysmart_to_asm_spay_neuter_sync.py's job) and
-writes them to the matching ASM shelter animal via csv_import.
+Pulls billed medical items from DaySmart /invoice-items (pharmacy
+prescriptions, labs/diagnostics, other medical treatments, dietary
+supplements -- spay/neuter is excluded, that's
+daysmart_to_asm_spay_neuter_sync.py's job, and vaccinations are excluded,
+that's daysmart_to_asm_vaccination_sync.py's job) and writes them to the
+matching ASM shelter animal via csv_import.
+
+INCLUDE_TYPES BUG FOUND AND FIXED (2026-11-30): see the comment above
+INCLUDE_TYPES itself for the full writeup -- the short version is the
+original filter guessed at DaySmart category names that matched zero
+real items, which is why this sync was paused since 2026-09-11.
 
 FIELD NAME BUG FOUND AND FIXED (2026-09-06): the date column is
 MEDICALGIVENDATE, not MEDICALDATE. Confirmed against ASM3's real
@@ -89,13 +96,30 @@ FLOW_NAME = "DaySmart to ASM Medical Notes Data Sync"
 
 ASM_MEDICAL_REPORT_TITLE = "Medical Notes (All Time)"
 
+# Confirmed against a live DaySmart itemType/label breakdown (2026-11-30,
+# 2,844 real invoice-items) -- the original set below (added 2026-09-04)
+# guessed at category names ("medication", "dewormer", "treatment",
+# "preventative") that matched ZERO real DaySmart items. Only
+# "laboratory / diagnostics" and "supplements" ever matched anything.
+# This cost the 2026-09-11 pause: DaySmart's real type for dewormers/
+# antibiotics/pain meds is "Pharmacy", not "medication", so every
+# pharmacy-billed treatment was silently dropped. The full real
+# breakdown found two more real categories that are genuine treatments
+# given to the animal and were also being dropped: "Pharmacy" (547 +
+# 391 items -- Pyrantel, Albon, Simbadol, etc.) and "Other Medical" (133
+# items -- e.g. subcutaneous fluids). "Dietary Products" (label
+# "Supplements") was already correct. Deliberately still excluded:
+# "Immunizations" (that's daysmart_to_asm_vaccination_sync.py's job),
+# "Other Non-Medical" (nail trims, microchips), "Professional Services"
+# (exam visit fees), and "Administrative Fees" (junk charges -- one real
+# medication, GS-441524, was found miscategorized there, but that's a
+# DaySmart data-entry issue to fix at the source, not something to
+# pattern-match around here).
 INCLUDE_TYPES = {
-    "medication", "medications",
-    "laboratory / diagnostics", "labs + diagnostics",
-    "dewormer", "dewormers",
-    "treatment", "treatments",
-    "supplement", "supplements",
-    "preventative", "preventatives",
+    "laboratory / diagnostics", "labs + diagnostics", "laboratory supplies",
+    "pharmacy", "prescriptions",
+    "other medical",
+    "dietary products", "supplements",
 }
 
 
