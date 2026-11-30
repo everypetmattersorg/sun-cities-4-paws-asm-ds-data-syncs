@@ -13,7 +13,7 @@ DaySmart patient name, e.g. `Biscuit - A2024001`.
 | `daysmart-to-asm-spay-neuter-sync.yml` | DS -> ASM | Spay/neuter status + date | Skips animals already marked neutered in ASM. Two signals feed this: a billed spay/neuter invoice item (real date), or the patient's own DaySmart `sex` field already showing altered (no date, for an animal that arrived already fixed) |
 | `daysmart-to-asm-patient-profile-sync.yml` | DS -> ASM | Date of birth, color, breed | Skips fields ASM already has a matching value for |
 | `daysmart-to-asm-vaccination-sync.yml` | DS -> ASM | Given vaccinations | Reads ASM's existing vaccination records live each run; **refuses to write anything if that check can't be read**. A DaySmart reminder matching an existing ASM record that's missing `DateExpires` (every record from before the 2026-09-12 fix) is flagged for enrichment -- but **live auto-update is disabled** (2026-09-22): ASM's vaccination-update endpoint has failed with a server error on every attempt, including the first real production run (18/18 failed). These matches are now only listed in the emailed report's "Needs manual DateExpires entry in ASM" section for someone to enter by hand. See MATCH-AND-UPDATE in the script's docstring |
-| `daysmart-to-asm-medical-notes-sync.yml` | DS -> ASM | **DISABLED (2026-09-11)** -- see note below | Reads ASM's existing medical regimen records live each run; **refuses to write anything if that check can't be read** |
+| `daysmart-to-asm-medical-notes-sync.yml` | DS -> ASM | Billed medical items (pharmacy, labs/diagnostics, other medical treatments, dietary supplements) -- see note below | Reads ASM's existing medical regimen records live each run; **refuses to write anything if that check can't be read** |
 | `asm-to-daysmart-create-patients.yml` | ASM -> DS | Creates new DaySmart patients for ASM animals that don't have one yet, named `Name - ASMCODE`, populated with species/sex/breed/color/chip/DOB | Skips any ASM animal already matched in DaySmart by name or code |
 | `asm-to-daysmart-sterilization-sync.yml` | ASM -> DS | Fills in DaySmart's `sex` field from ASM's `SEXNAME`+`NEUTERED`, but **only** for a patient whose DaySmart `sex` is still `Unknown` | DaySmart is the primary source for sterilization status (the clinic updates it directly, far more often) -- this is the fallback direction, only pulling from ASM when DaySmart has nothing of its own to overwrite |
 
@@ -45,19 +45,16 @@ reminder in the same series is created, not when a dose is cancelled --
 confirmed from raw DaySmart JSON). Both are fixed and dry-run verified;
 the schedule has resumed.
 
-**Medical notes sync's `INCLUDE_TYPES` filter was fixed 2026-11-30** (see
-INCLUDE_TYPES in the script's docstring for the full writeup) -- the
-original filter guessed at DaySmart category names that matched zero
-real items; the real categories are "Pharmacy" (dewormers, antibiotics,
-pain meds) and "Other Medical" (e.g. subcutaneous fluids), alongside the
-already-correct "Laboratory / Diagnostics" and "Dietary Products"/
-supplements. A dry run against live data now produces 970 rows (up from
-200 under the old filter) and has been spot-checked for data quality.
-**Its `schedule:` trigger is still removed pending confirmation on the
-one-time historical backfill** this will produce once enabled live --
-manual `workflow_dispatch` (dry run by default) still works. Re-add the
-`schedule:` block in `daysmart-to-asm-medical-notes-sync.yml` once ready
-to turn it back on.
+**Medical notes sync's `INCLUDE_TYPES` filter was fixed and the schedule
+resumed 2026-11-30** (see INCLUDE_TYPES in the script's docstring for the
+full writeup) -- the original filter guessed at DaySmart category names
+that matched zero real items; the real categories are "Pharmacy"
+(dewormers, antibiotics, pain meds) and "Other Medical" (e.g.
+subcutaneous fluids), alongside the already-correct "Laboratory /
+Diagnostics" and "Dietary Products"/supplements. A dry run against live
+data produced 970 rows (up from 200 under the old filter), spot-checked
+for data quality, then run live once -- see the emailed report for exact
+counts from that first backfill run.
 
 **Sterilization status is kept in sync in both directions**, with DaySmart
 winning whenever it has data of its own (see the two rows above): DaySmart
