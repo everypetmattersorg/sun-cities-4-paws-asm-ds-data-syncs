@@ -13,6 +13,25 @@ INCLUDE_TYPES itself for the full writeup -- the short version is the
 original filter guessed at DaySmart category names that matched zero
 real items, which is why this sync was paused since 2026-09-11.
 
+DUPLICATE-CHECK DATE FORMAT BUG FOUND AND FIXED (2026-12-01): the
+duplicate check compared dates as plain strings
+(`e.get("date") == date_str`), but the two sides were never in the same
+format -- the DaySmart-side candidate date was MM/DD/YYYY (via
+fmt_date_for_asm()), while the ASM-side existing-record date, read
+straight from the SQL report, is ISO YYYY-MM-DDTHH:MM:SS. These never
+compared equal, so EVERY run treated every previously-written record as
+new again. Confirmed live: the 2026-11-30 historical backfill (973 real
+rows) went 973 -> 1946 (one accidental retry after a csv_import timeout,
+see common.asm.csv_import's timeout comment) -> 2915 (two further
+scheduled runs, each re-adding the same 973 rows yet again) within about
+24 hours, caught only because a planned cleanup's safety check (see
+old-repo diagnostic workflow) refused to proceed on finding triples
+instead of the expected pairs. Fixed by comparing with dates_close()
+(common/matching.py) against the RAW DaySmart date, the same pattern
+daysmart_to_asm_vaccination_sync.py already uses for this exact
+comparison -- never compare an ASM-report date string directly against
+an already-ASM-formatted one again.
+
 FIELD NAME BUG FOUND AND FIXED (2026-09-06): the date column is
 MEDICALGIVENDATE, not MEDICALDATE. Confirmed against ASM3's real
 open-source csv_import handler (src/asm3/csvimport.py on GitHub), which
@@ -37,8 +56,10 @@ guessing at ASM's lksmedicaltype names without verifying them the same way.
 
 DUPLICATE CHECK: reads ASM's existing regimen records via
 ASM_MEDICAL_REPORT_TITLE (see SETUP below) and skips any DaySmart invoice
-item that already has a matching ASM record (same animal, same name, same
-date). If that report can't be read, nothing is written this run --
+item that already has a matching ASM record (same animal, same name, date
+within GIVEN_DATE_TOLERANCE_DAYS via dates_close() -- see
+DUPLICATE-CHECK DATE FORMAT BUG above for why this isn't a plain string
+comparison). If that report can't be read, nothing is written this run --
 writing blind without a working duplicate check is exactly what this
 script exists to prevent. Within a single run, exact repeat items are
 also deduped against each other before the ASM check even runs.
@@ -48,6 +69,7 @@ SQL/Advanced type, no criteria) with this exact title:
 
   "Medical Notes (All Time)"  (ASM_MEDICAL_REPORT_TITLE)
     SELECT
+        am.ID AS MedicalID,
         a.ShelterCode AS ShelterCode,
         a.AnimalName AS AnimalName,
         am.TreatmentName AS MedicalName,
@@ -57,6 +79,10 @@ SQL/Advanced type, no criteria) with this exact title:
     FROM animalmedical am
     INNER JOIN animal a ON a.ID = am.AnimalID
     ORDER BY a.ShelterCode
+  (MedicalID added 2026-12-01 for the duplicate-record cleanup after the
+  date-format bug above -- not used by this script's own duplicate check,
+  which only needs name/date, but kept in the report for any future
+  cleanup/debugging.)
 
 If it's missing or misnamed, this script logs why and writes nothing that
 run.
@@ -80,7 +106,7 @@ from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(__file__))
 
 from common import asm, daysmart
-from common.matching import fmt_date_for_asm
+from common.matching import dates_close, fmt_date_for_asm
 from common.report import send_sync_report
 
 logging.basicConfig(
@@ -95,6 +121,8 @@ REPORT_TO = [addr.strip() for addr in os.environ.get("MEDICAL_NOTES_SYNC_REPORT_
 FLOW_NAME = "DaySmart to ASM Medical Notes Data Sync"
 
 ASM_MEDICAL_REPORT_TITLE = "Medical Notes (All Time)"
+
+GIVEN_DATE_TOLERANCE_DAYS = 1
 
 # Confirmed against a live DaySmart itemType/label breakdown (2026-11-30,
 # 2,844 real invoice-items) -- the original set below (added 2026-09-04)
@@ -132,7 +160,7 @@ def _ci_get(row: dict, *names: str):
 
 
 def load_asm_existing_medical() -> dict[str, list[dict]] | None:
-    """SHELTERCODE -> list of {name, date} regimens already recorded in ASM."""
+    """SHELTERCODE -> list of {id, name, date} regimens already recorded in ASM."""
     raw = asm.get_report(ASM_MEDICAL_REPORT_TITLE)
     if raw is None:
         return None
@@ -142,6 +170,7 @@ def load_asm_existing_medical() -> dict[str, list[dict]] | None:
         if not code:
             continue
         by_code.setdefault(code, []).append({
+            "id": _ci_get(row, "MedicalID"),
             "name": (_ci_get(row, "MedicalName") or "").strip(),
             "date": _ci_get(row, "MedicalGivenDate"),
         })
@@ -201,7 +230,16 @@ def build_rows(
         }
 
         existing = asm_existing_medical.get(code, [])
-        if any(e["name"].strip().lower() == name_lower and e.get("date") == date_str for e in existing):
+        # Compare against the RAW DaySmart date (item.get("date", "")), not
+        # the already-ASM-formatted date_str -- dates_close() parses both
+        # sides itself. Comparing date_str (MM/DD/YYYY) against ASM's own
+        # ISO-formatted existing-record date as plain strings is exactly
+        # the DUPLICATE-CHECK DATE FORMAT BUG from the module docstring.
+        if any(
+            e["name"].strip().lower() == name_lower
+            and dates_close(e.get("date"), item.get("date", ""), GIVEN_DATE_TOLERANCE_DAYS)
+            for e in existing
+        ):
             skipped.append(row)
             continue
 
