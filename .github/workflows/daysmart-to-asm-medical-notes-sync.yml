@@ -1,19 +1,29 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# RE-DISABLED 2026-12-01 (was resumed 2026-11-30, the INCLUDE_TYPES fix
-# itself was correct): the duplicate check in build_rows() compares dates
-# as plain strings (`e.get("date") == date_str`), but the two sides are in
-# different formats -- the DaySmart-side candidate date is MM/DD/YYYY (via
-# fmt_date_for_asm()), while the ASM-side existing-record date read back
-# from the SQL report is ISO YYYY-MM-DDTHH:MM:SS. These never compare
-# equal, so EVERY run has been treating every previously-written record as
-# new again -- confirmed live: the 2026-11-30 backfill went 973 -> 1946
-# (one accidental retry) -> 2915 (two more scheduled runs re-adding
-# everything a third time) within about 24 hours. Needs the same
-# dates_close()-based comparison the vaccination sync already uses (see
-# common/matching.py), fixed and dry-run-verified, before this can run on
-# a schedule again without duplicating data indefinitely.
+# RESUMED 2026-12-01 (second time -- was also briefly resumed 2026-11-30,
+# then re-disabled the same day): the duplicate check in build_rows() was
+# comparing dates as plain strings (`e.get("date") == date_str`), but the
+# two sides were in different formats -- the DaySmart-side candidate date
+# is MM/DD/YYYY (via fmt_date_for_asm()), while the ASM-side
+# existing-record date read back from the SQL report is ISO
+# YYYY-MM-DDTHH:MM:SS. These never compared equal, so every run was
+# treating every previously-written record as new again -- confirmed
+# live: the 2026-11-30 backfill went 973 -> 1946 (one accidental retry)
+# -> 2915 (two scheduled runs re-adding everything a third time) within
+# about 24 hours. Fixed with dates_close() (same approach
+# daysmart_to_asm_vaccination_sync.py already uses) and verified against
+# live data: correctly recognized 867/969 existing records as true
+# duplicates, only 102 genuinely new. The 1,942 duplicate records already
+# written are a separate one-time cleanup (ASM's delete endpoint for
+# medical records is confirmed not working on this account -- see
+# common/asm.py's delete_regimen() -- so that cleanup has to happen by
+# hand in ASM's UI) and doesn't block turning the schedule back on.
 on:
+  schedule:
+    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
+    # is always 16:00/00:00 UTC.
+    - cron: "0 16 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
