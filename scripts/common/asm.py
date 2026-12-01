@@ -284,11 +284,24 @@ def update_vaccination(session: requests.Session, record: dict, overrides: dict)
 
 def delete_regimen(session: requests.Session, medical_id) -> bool:
     """
-    Delete a single animalmedical record. Confirmed verbatim (2026-12-01)
-    against ASM3's real controller source (src/main.py, master branch) --
-    distinct from the animalvaccination/animal_vaccination endpoint shape
-    used elsewhere in this file: the regimen controller's URL is "medical"
-    (not "animal_medical"), and its delete handler is "deleteregimen" (no
+    CONFIRMED NOT WORKING on this ASM account (2026-12-01) -- DO NOT call
+    this from any live sync path. Unlike the vaccination endpoints (which
+    fail loudly with HTTP 500), this one fails silently: it returns
+    HTTP 200 with body "None" -- exactly matching the success check below
+    -- but the record is never actually deleted. Confirmed via a direct
+    re-query immediately after the call, and ruled out three alternate
+    "ids" param encodings (trailing comma, "ids[]" bracket-array,
+    singular "regimenid") in case the shape below was simply wrong; all
+    three produced the identical 200/"None"/not-deleted result. This
+    function is left in place only as a record of what was tried and
+    confirmed broken, in case ASM/ShelterManager support ever fixes
+    whatever is wrong with it on this account.
+
+    The shape itself is verbatim-confirmed against ASM3's real controller
+    source (src/main.py, master branch) -- distinct from the
+    animalvaccination/animal_vaccination endpoint shape used elsewhere in
+    this file: the regimen controller's URL is "medical" (not
+    "animal_medical"), and its delete handler is "deleteregimen" (no
     underscore), not "delete":
 
         class medical(JSONEndpoint):
@@ -298,15 +311,13 @@ def delete_regimen(session: requests.Session, medical_id) -> bool:
                 for mid in o.post.integer_list("ids"):
                     asm3.medical.delete_regimen(o.dbo, o.user, mid)
 
-    asm3.medical.delete_regimen() itself (medical.py, verbatim) first
-    deletes any animalmedicaltreatment rows for this regimen, then the
-    animalmedical row -- a real hard delete, not a soft/flag delete.
-
-    This is a first use of this endpoint in the project, deleting real
-    clinical records (the 973 duplicate medical notes written twice by
-    the 2026-11-30 csv_import timeout/retry), so it's deliberately not
-    batched blind -- one id at a time, caller checks each result before
-    moving on, same discipline as delete_vaccination() above.
+    asm3.medical.delete_regimen() itself (medical.py, verbatim) would
+    delete any animalmedicaltreatment rows for this regimen, then the
+    animalmedical row -- a real hard delete, not a soft/flag delete --
+    if it were actually being reached. Given it visibly isn't, the
+    duplicate medical records from the 2026-11-30/12-01 incident (see
+    DUPLICATE-CHECK DATE FORMAT BUG in daysmart_to_asm_medical_notes_sync.py)
+    need to be deleted by hand in ASM's UI instead.
     """
     r = session.post(
         f"{ASM_BASE_URL}/medical",
