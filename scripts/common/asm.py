@@ -282,6 +282,41 @@ def update_vaccination(session: requests.Session, record: dict, overrides: dict)
     return True
 
 
+def delete_regimen(session: requests.Session, medical_id) -> bool:
+    """
+    Delete a single animalmedical record. Confirmed verbatim (2026-12-01)
+    against ASM3's real controller source (src/main.py, master branch) --
+    distinct from the animalvaccination/animal_vaccination endpoint shape
+    used elsewhere in this file: the regimen controller's URL is "medical"
+    (not "animal_medical"), and its delete handler is "deleteregimen" (no
+    underscore), not "delete":
+
+        class medical(JSONEndpoint):
+            url = "medical"
+            def post_deleteregimen(self, o):
+                self.check(asm3.users.DELETE_MEDICAL)
+                for mid in o.post.integer_list("ids"):
+                    asm3.medical.delete_regimen(o.dbo, o.user, mid)
+
+    asm3.medical.delete_regimen() itself (medical.py, verbatim) first
+    deletes any animalmedicaltreatment rows for this regimen, then the
+    animalmedical row -- a real hard delete, not a soft/flag delete.
+
+    This is a first use of this endpoint in the project, deleting real
+    clinical records (the 973 duplicate medical notes written twice by
+    the 2026-11-30 csv_import timeout/retry), so it's deliberately not
+    batched blind -- one id at a time, caller checks each result before
+    moving on, same discipline as delete_vaccination() above.
+    """
+    r = session.post(
+        f"{ASM_BASE_URL}/medical",
+        data={"mode": "deleteregimen", "ids": medical_id},
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        timeout=15,
+    )
+    return r.status_code == 200 and r.text.strip() in ("", "None", "null")
+
+
 def post_sync_cleanup(dry_run: bool) -> None:
     """
     After a csv_import run, fetch all shelter animals and delete any that
