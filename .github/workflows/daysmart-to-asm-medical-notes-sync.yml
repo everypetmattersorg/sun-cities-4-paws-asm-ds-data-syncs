@@ -1,21 +1,19 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# RESUMED 2026-11-30: was disabled 2026-09-11 because the script's
-# INCLUDE_TYPES filter guessed at DaySmart category names ("medication",
-# "dewormer", "treatment", "preventative") that matched zero real items --
-# the real categories are "Pharmacy" (dewormers, antibiotics, pain meds)
-# and "Other Medical" (e.g. subcutaneous fluids), alongside the
-# already-correct "Laboratory / Diagnostics" and supplements. Fixed and
-# dry-run verified against live data (970 rows, up from 200 under the old
-# filter; spot-checked for data quality). Re-adding the 9am/5pm Arizona
-# schedule -- see daysmart_to_asm_medical_notes_sync.py's docstring for the
-# full writeup.
+# RE-DISABLED 2026-12-01 (was resumed 2026-11-30, the INCLUDE_TYPES fix
+# itself was correct): the duplicate check in build_rows() compares dates
+# as plain strings (`e.get("date") == date_str`), but the two sides are in
+# different formats -- the DaySmart-side candidate date is MM/DD/YYYY (via
+# fmt_date_for_asm()), while the ASM-side existing-record date read back
+# from the SQL report is ISO YYYY-MM-DDTHH:MM:SS. These never compare
+# equal, so EVERY run has been treating every previously-written record as
+# new again -- confirmed live: the 2026-11-30 backfill went 973 -> 1946
+# (one accidental retry) -> 2915 (two more scheduled runs re-adding
+# everything a third time) within about 24 hours. Needs the same
+# dates_close()-based comparison the vaccination sync already uses (see
+# common/matching.py), fixed and dry-run-verified, before this can run on
+# a schedule again without duplicating data indefinitely.
 on:
-  schedule:
-    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
-    # is always 16:00/00:00 UTC.
-    - cron: "0 16 * * *"
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
