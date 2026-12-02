@@ -85,6 +85,35 @@ endpoint. Nothing goes live until you explicitly turn it on:
   `live` checkbox, independent of `LIVE_MODE` -- useful for testing a
   single flow before flipping the switch for everyone.
 
+## When ASM's write API doesn't cooperate: the admin SQL fallback
+
+Several ASM3 write endpoints used by this project have turned out to be
+unreliable on this account -- `/animal_vaccination` mode=delete and
+mode=save both return HTTP 500 on every attempt (see
+`common/asm.py`'s `delete_vaccination()`/`update_vaccination()`), and
+`/medical` mode=deleteregimen silently no-ops (HTTP 200, body "None", but
+nothing actually deleted -- see `delete_regimen()`). None of the scripts
+in this repo call these from a live sync path for exactly that reason.
+
+**ASM's Reports -> Add report SQL box is read-only by design** (confirmed
+from ASM3's own source, `asm3/reports.py`'s `is_valid_query()`, which
+rejects anything that isn't `SELECT`/`WITH`) -- it cannot be used to work
+around the above.
+
+**ASM's admin-level "Execute SQL" tool, under Settings, is a different
+feature and CAN run real `DELETE`/`UPDATE`/`INSERT`** (confirmed
+2026-12-01, used to clean up 1,942 duplicate `animalmedical` records from
+an incident that combined a `csv_import` timeout/retry with a
+duplicate-check bug -- see DUPLICATE-CHECK DATE FORMAT BUG in
+`daysmart_to_asm_medical_notes_sync.py`'s docstring). When a write-side
+bug needs real data surgery that the broken API endpoints above can't do
+safely, generate the SQL (matching the exact logic of whatever check
+needs fixing -- e.g. a `GROUP BY` keeping the lowest `ID` per duplicate
+group, paired with a `DELETE ... WHERE ID IN (...)` ) and run it there by
+hand, through ASM's own admin UI rather than this project's automation.
+Always run the equivalent `SELECT` first to confirm the exact row set
+before deleting anything.
+
 ## Setup
 
 ### 1. Repository secrets
