@@ -1,11 +1,19 @@
 name: ASM to DaySmart Patient Creation
 
+# DISABLED 2026-12-15: "ASM codes already in DaySmart" (how many existing
+# patients the duplicate check can see) swung wildly between consecutive
+# scheduled runs -- 1283 -> 980 -> 928 -> 1283 -- even though the raw
+# DaySmart /patients total fetched stayed essentially flat (1412 -> 1412,
+# same run-to-run, when codes dropped from 1283 to 980). That rules out a
+# simple "pagination returned fewer pages" theory; something about WHICH
+# patients come back, independent of the total count, is non-deterministic.
+# Real damage: the two low-count runs (2026-12-14 12:57 and 2026-12-15
+# 12:19) created 68 and 57 new DaySmart patients respectively for ASM
+# animals that already had one -- real duplicate pet profiles in
+# production. Pulling the schedule immediately; needs a same-run
+# consistency check (re-scan and compare) before this can run unattended
+# again, plus cleanup of the ~125 duplicate patients already created.
 on:
-  schedule:
-    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
-    # is always 16:00/00:00 UTC.
-    - cron: "0 16 * * *"
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
