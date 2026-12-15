@@ -28,6 +28,23 @@ logs: if it's the same animal, rename the existing DaySmart patient to
 "Name - ASMCODE" and the next run recognizes it automatically; if it's a
 different animal, no action needed.
 
+DUPLICATE-CREATION INCIDENT FOUND AND FIXED (2026-12-15): the duplicate
+check above is only as good as what ds_scan_clients() actually sees, and
+that turned out to be intermittently unreliable -- across consecutive
+scheduled runs, the count of ASM codes found among DaySmart patients
+swung wildly (1283 -> 980 -> 928 -> 1283) even when the raw /patients
+total fetched stayed essentially flat run-to-run. Exact mechanism not
+fully pinned down (candidates: concurrent writes from this repo's own
+other DaySmart-writing syncs shifting pagination mid-scan, DaySmart-side
+replica lag, something else), but two of the low-count runs created 68
+and 57 real duplicate patients for animals that already had one. Since
+asm_codes_in_ds/ds_base_names/ds_full_names can only ever grow in
+reality (this script never deletes a DaySmart patient), main() now
+re-scans once and refuses to create anything if the two scans disagree
+-- cheap insurance against a failure mode that doesn't need to be fully
+understood to defend against. The ~125 duplicate patients created before
+this fix are a separate one-time cleanup.
+
 SETUP:
   1. Add DS_SHELTER_CLIENT_ID to the repo's secrets/.env.
      Run with --list-clients first to find the right ID.
@@ -200,6 +217,37 @@ def main():
 
     log.info("Scanning DaySmart clients/patients for reference data …")
     species_map, sex_map, breed_map, asm_codes_in_ds, ds_base_names, ds_full_names, clients_summary = ds_scan_clients(token)
+
+    if not args.list_clients:
+        # CONSISTENCY CHECK added 2026-12-15 after a real incident: the
+        # count of ASM codes found among DaySmart patients swung wildly
+        # between consecutive scheduled runs (1283 -> 980 -> 928 -> 1283)
+        # even though the raw /patients total fetched stayed essentially
+        # flat run-to-run -- something about WHICH patients come back is
+        # intermittently unreliable (concurrent writes from other sync
+        # scripts' own DaySmart updates shifting pagination, DaySmart-side
+        # replica lag, or something else not fully pinned down). Two of
+        # those low-count runs created 68 and 57 real duplicate patients
+        # for animals that already had one. Since asm_codes_in_ds can only
+        # ever grow in reality (this script never deletes a DaySmart
+        # patient), re-scanning and requiring an EXACT match catches that
+        # kind of transient bad read before it causes any duplicate
+        # creation -- cheap insurance against a failure mode that doesn't
+        # need to be fully understood to be defended against.
+        log.info("Re-scanning to verify the first scan wasn't a fluke …")
+        _, _, _, asm_codes_in_ds_2, ds_base_names_2, ds_full_names_2, _ = ds_scan_clients(token)
+        if asm_codes_in_ds != asm_codes_in_ds_2 or ds_base_names != ds_base_names_2 or ds_full_names != ds_full_names_2:
+            log.error(
+                "Two consecutive DaySmart scans in the same run disagree (first: %d codes/%d base names/%d full "
+                "names, second: %d/%d/%d) -- refusing to create anything this run. This is exactly the kind of "
+                "transient inconsistency that created duplicate patients before; safer to skip a run than risk it.",
+                len(asm_codes_in_ds), len(ds_base_names), len(ds_full_names),
+                len(asm_codes_in_ds_2), len(ds_base_names_2), len(ds_full_names_2),
+            )
+            send_sync_report(FLOW_NAME, [], REPORT_TO, dry_run=not args.live, written_label="Created in DaySmart", send_failed=True)
+            log.info("=== %s aborted at %s ===", FLOW_NAME, datetime.now(timezone.utc).isoformat())
+            return
+        log.info("Scans agree -- proceeding.")
 
     if args.list_clients:
         log.info("--- DaySmart clients (sorted by patient count) ---")
