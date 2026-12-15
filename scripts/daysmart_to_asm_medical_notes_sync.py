@@ -32,6 +32,21 @@ daysmart_to_asm_vaccination_sync.py already uses for this exact
 comparison -- never compare an ASM-report date string directly against
 an already-ASM-formatted one again.
 
+DUPLICATE-CHECK NAME ESCAPING BUG FOUND AND FIXED (2026-12-15): same
+disease as the date bug above, different field. DaySmart item names
+containing "<" or ">" (real lab test names using them as age
+thresholds, e.g. "FeLV SNAP Test < 6mo", "SNAP Feline Triple (...) >6
+mo") come back from ASM's SQL report HTML-entity-escaped
+("&lt;"/"&gt;"), but the DaySmart-side candidate name is always the raw
+literal text. The duplicate check's name comparison never matched for
+these items, so every affected item got rewritten as "new" on every
+single run, forever. Confirmed live: total records at 3,694 against an
+expected ~1,294 unique, with specific items duplicated 25-26x --
+roughly one extra copy per run since the 2026-12-01 date-format fix
+went live (~2 runs/day for 14 days). Fixed with html.unescape() on the
+ASM-side name at load time (see load_asm_existing_medical()), once,
+rather than at every comparison.
+
 FIELD NAME BUG FOUND AND FIXED (2026-09-06): the date column is
 MEDICALGIVENDATE, not MEDICALDATE. Confirmed against ASM3's real
 open-source csv_import handler (src/asm3/csvimport.py on GitHub), which
@@ -98,6 +113,7 @@ Run (live):               python3 scripts/daysmart_to_asm_medical_notes_sync.py 
 from __future__ import annotations
 
 import argparse
+import html
 import logging
 import os
 import sys
@@ -171,7 +187,13 @@ def load_asm_existing_medical() -> dict[str, list[dict]] | None:
             continue
         by_code.setdefault(code, []).append({
             "id": _ci_get(row, "MedicalID"),
-            "name": (_ci_get(row, "MedicalName") or "").strip(),
+            # html.unescape() -- see DUPLICATE-CHECK NAME ESCAPING BUG in
+            # the module docstring. ASM's SQL report returns names
+            # containing "<"/">" HTML-entity-escaped ("&lt;"/"&gt;"), but
+            # the DaySmart-side candidate name used for comparison is
+            # always the raw literal text -- unescape here, once, at load
+            # time, so every later comparison just works.
+            "name": html.unescape((_ci_get(row, "MedicalName") or "").strip()),
             "date": _ci_get(row, "MedicalGivenDate"),
         })
     log.info("ASM: existing medical regimen records loaded for %d animal(s).", len(by_code))
