@@ -1,29 +1,22 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# RESUMED 2026-12-01 (second time -- was also briefly resumed 2026-11-30,
-# then re-disabled the same day): the duplicate check in build_rows() was
-# comparing dates as plain strings (`e.get("date") == date_str`), but the
-# two sides were in different formats -- the DaySmart-side candidate date
-# is MM/DD/YYYY (via fmt_date_for_asm()), while the ASM-side
-# existing-record date read back from the SQL report is ISO
-# YYYY-MM-DDTHH:MM:SS. These never compared equal, so every run was
-# treating every previously-written record as new again -- confirmed
-# live: the 2026-11-30 backfill went 973 -> 1946 (one accidental retry)
-# -> 2915 (two scheduled runs re-adding everything a third time) within
-# about 24 hours. Fixed with dates_close() (same approach
-# daysmart_to_asm_vaccination_sync.py already uses) and verified against
-# live data: correctly recognized 867/969 existing records as true
-# duplicates, only 102 genuinely new. The 1,942 duplicate records already
-# written are a separate one-time cleanup (ASM's delete endpoint for
-# medical records is confirmed not working on this account -- see
-# common/asm.py's delete_regimen() -- so that cleanup has to happen by
-# hand in ASM's UI) and doesn't block turning the schedule back on.
+# RE-DISABLED 2026-12-15 (third incident -- see git history for the
+# 2026-09-11 INCLUDE_TYPES pause and the 2026-12-01 date-format
+# duplicate-check bug, both previously fixed): the duplicate check's
+# NAME comparison has the same disease the date comparison had. DaySmart
+# item names containing "<" or ">" (e.g. "FeLV SNAP Test < 6mo", "SNAP
+# Feline Triple (...) >6 mo" -- real lab test names using these as age
+# thresholds) come back from ASM's SQL report HTML-entity-escaped
+# ("&lt;"/"&gt;"), but build_rows() compares against the DaySmart-side
+# literal "<"/">" as a plain lowercased string. They never match, so
+# every affected item gets rewritten as "new" on every run, forever.
+# Confirmed live 2026-12-15: total records at 3,694 against an expected
+# ~1,294 unique, with specific items duplicated 25-26x (roughly one
+# extra copy per run since the 2026-12-01 fix went live -- about 2
+# runs/day for 14 days). Needs the name comparison to unescape HTML
+# entities (or equivalently compare against the raw DaySmart name using
+# the same escaping) before this can run on a schedule again.
 on:
-  schedule:
-    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
-    # is always 16:00/00:00 UTC.
-    - cron: "0 16 * * *"
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
