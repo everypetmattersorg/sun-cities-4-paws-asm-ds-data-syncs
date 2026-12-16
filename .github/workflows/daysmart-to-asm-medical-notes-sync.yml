@@ -1,22 +1,28 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# RE-DISABLED 2026-12-15 (third incident -- see git history for the
-# 2026-09-11 INCLUDE_TYPES pause and the 2026-12-01 date-format
-# duplicate-check bug, both previously fixed): the duplicate check's
-# NAME comparison has the same disease the date comparison had. DaySmart
+# RESUMED 2026-12-16 (third time -- see git history for the 2026-09-11
+# INCLUDE_TYPES pause and the 2026-12-01 date-format duplicate-check bug,
+# both previously fixed the same way this one was): the duplicate check's
+# NAME comparison had the same disease the date comparison had. DaySmart
 # item names containing "<" or ">" (e.g. "FeLV SNAP Test < 6mo", "SNAP
 # Feline Triple (...) >6 mo" -- real lab test names using these as age
 # thresholds) come back from ASM's SQL report HTML-entity-escaped
-# ("&lt;"/"&gt;"), but build_rows() compares against the DaySmart-side
-# literal "<"/">" as a plain lowercased string. They never match, so
-# every affected item gets rewritten as "new" on every run, forever.
+# ("&lt;"/"&gt;"), but build_rows() compared against the DaySmart-side
+# literal "<"/">" as a plain lowercased string. They never matched, so
+# every affected item got rewritten as "new" on every run, forever.
 # Confirmed live 2026-12-15: total records at 3,694 against an expected
-# ~1,294 unique, with specific items duplicated 25-26x (roughly one
-# extra copy per run since the 2026-12-01 fix went live -- about 2
-# runs/day for 14 days). Needs the name comparison to unescape HTML
-# entities (or equivalently compare against the raw DaySmart name using
-# the same escaping) before this can run on a schedule again.
+# ~1,294 unique, with specific items duplicated 25-26x. Fixed with
+# html.unescape() (see load_asm_existing_medical()) and verified against
+# live data: 0 new rows, 1,081 correctly recognized as duplicates. The
+# 2,398 duplicate records from the incident are a separate cleanup (SQL
+# sent to the shelter for ASM's admin Execute SQL tool) and don't block
+# resuming the schedule.
 on:
+  schedule:
+    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
+    # is always 16:00/00:00 UTC.
+    - cron: "0 16 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
