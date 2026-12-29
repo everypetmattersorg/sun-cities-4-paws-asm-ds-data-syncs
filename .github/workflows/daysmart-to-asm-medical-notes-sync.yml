@@ -1,23 +1,35 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# DISABLED 2026-12-29 (fourth incident -- see git history for 2026-09-11
+# RESUMED 2026-12-29 (fourth time -- see git history for 2026-09-11
 # INCLUDE_TYPES, 2026-12-01 date-format, and 2026-12-15 name-escaping,
-# all previously fixed): a THIRD, DIFFERENT duplicate-check failure mode.
-# Confirmed from ASM's audit trail for Mau (S2026730/730S, ANIMALID
-# 30750): the same real DaySmart invoice (#607) got written to ASM
-# TWICE on 2026-12-19, ~9 hours apart -- "Fluids Subcutaneous" and
-# "Simbadol (Buprenorphine) Injection" both times, same invoice number
-# both times, but dated 2026-12-19 in the first write and 2026-12-16 in
-# the second. The invoice's reported date apparently shifted between the
-# two sync runs (most likely a clinic staff correcting a provisional
-# service date after the fact) -- a 3-day shift is well outside
-# GIVEN_DATE_TOLERANCE_DAYS (1), so the duplicate check's (name, date)
-# match never caught it. The invoice number itself (already captured in
-# MEDICALCOMMENTS as "Invoice: Invoice #607") stayed identical across
-# both writes and is the stable anchor the date isn't. Needs the
-# duplicate check to match on invoice number instead of/alongside date
-# before this can run on a schedule again.
+# all previously fixed the same way this one was): a third duplicate-
+# check failure mode. Confirmed from ASM's audit trail for Mau
+# (S2026730/730S, ANIMALID 30750): the same real DaySmart invoice (#607)
+# got written to ASM twice on 2026-12-19, ~9 hours apart -- same invoice
+# number both times, but dated 2026-12-19 in the first write and
+# 2026-12-16 in the second (most likely a staff correction of a
+# provisional service date) -- a 3-day shift well outside
+# GIVEN_DATE_TOLERANCE_DAYS (1). Fixed by matching on invoice number
+# (already captured in MEDICALCOMMENTS, stable across the date change)
+# instead of relying on date comparison, falling back to the old
+# date-based check only when no invoice number is available. Verified
+# locally (3 mocks: the exact Mau scenario, the no-invoice fallback, a
+# genuinely-new item) and against live data (7 new, 1083 correctly
+# recognized as duplicates). The pre-existing 2026-12-15 backlog (2,386
+# duplicate records) has also been fully cleaned up via ASM's admin SQL
+# tool -- confirmed live: 3,942 -> 1,556 records, every group now size 1.
+#
+# Separately, a shelter-wide scan found 9 animals (one batch spay/neuter
+# day) hit by the SAME invoice-date-drift bug before this fix went in --
+# that's a small (62-record) cleanup still pending confirmation of which
+# date is correct, tracked independently and not a reason to hold the
+# schedule.
 on:
+  schedule:
+    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
+    # is always 16:00/00:00 UTC.
+    - cron: "0 16 * * *"
+    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
