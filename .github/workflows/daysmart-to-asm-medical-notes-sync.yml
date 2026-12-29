@@ -1,28 +1,23 @@
 name: DaySmart to ASM Medical Notes Data Sync
 
-# RESUMED 2026-12-16 (third time -- see git history for the 2026-09-11
-# INCLUDE_TYPES pause and the 2026-12-01 date-format duplicate-check bug,
-# both previously fixed the same way this one was): the duplicate check's
-# NAME comparison had the same disease the date comparison had. DaySmart
-# item names containing "<" or ">" (e.g. "FeLV SNAP Test < 6mo", "SNAP
-# Feline Triple (...) >6 mo" -- real lab test names using these as age
-# thresholds) come back from ASM's SQL report HTML-entity-escaped
-# ("&lt;"/"&gt;"), but build_rows() compared against the DaySmart-side
-# literal "<"/">" as a plain lowercased string. They never matched, so
-# every affected item got rewritten as "new" on every run, forever.
-# Confirmed live 2026-12-15: total records at 3,694 against an expected
-# ~1,294 unique, with specific items duplicated 25-26x. Fixed with
-# html.unescape() (see load_asm_existing_medical()) and verified against
-# live data: 0 new rows, 1,081 correctly recognized as duplicates. The
-# 2,398 duplicate records from the incident are a separate cleanup (SQL
-# sent to the shelter for ASM's admin Execute SQL tool) and don't block
-# resuming the schedule.
+# DISABLED 2026-12-29 (fourth incident -- see git history for 2026-09-11
+# INCLUDE_TYPES, 2026-12-01 date-format, and 2026-12-15 name-escaping,
+# all previously fixed): a THIRD, DIFFERENT duplicate-check failure mode.
+# Confirmed from ASM's audit trail for Mau (S2026730/730S, ANIMALID
+# 30750): the same real DaySmart invoice (#607) got written to ASM
+# TWICE on 2026-12-19, ~9 hours apart -- "Fluids Subcutaneous" and
+# "Simbadol (Buprenorphine) Injection" both times, same invoice number
+# both times, but dated 2026-12-19 in the first write and 2026-12-16 in
+# the second. The invoice's reported date apparently shifted between the
+# two sync runs (most likely a clinic staff correcting a provisional
+# service date after the fact) -- a 3-day shift is well outside
+# GIVEN_DATE_TOLERANCE_DAYS (1), so the duplicate check's (name, date)
+# match never caught it. The invoice number itself (already captured in
+# MEDICALCOMMENTS as "Invoice: Invoice #607") stayed identical across
+# both writes and is the stable anchor the date isn't. Needs the
+# duplicate check to match on invoice number instead of/alongside date
+# before this can run on a schedule again.
 on:
-  schedule:
-    # Arizona does not observe DST (fixed UTC-7 year-round), so 9AM/5PM AZT
-    # is always 16:00/00:00 UTC.
-    - cron: "0 16 * * *"
-    - cron: "0 0 * * *"
   workflow_dispatch:
     inputs:
       live:
