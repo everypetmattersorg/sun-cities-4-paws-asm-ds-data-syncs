@@ -69,15 +69,37 @@ gap, not data corruption (unlike the vaccination type bug, which silently
 substituted a WRONG real type), so it's left unset here rather than
 guessing at ASM's lksmedicaltype names without verifying them the same way.
 
+DUPLICATE-CHECK INVOICE-VS-DATE BUG FOUND AND FIXED (2026-12-29): a
+THIRD duplicate-check failure mode, different from the two above.
+Confirmed from ASM's audit trail for Mau (S2026730/730S): the same real
+DaySmart invoice (#607) got written to ASM twice, ~9 hours apart --
+"Fluids Subcutaneous" and "Simbadol (Buprenorphine) Injection" both
+times, same invoice number both times, but dated 2026-12-19 in the
+first write and 2026-12-16 in the second. DaySmart's reported item date
+apparently shifted between the two runs -- most likely a clinic staff
+member correcting a provisional service date after the fact -- and a
+3-day shift is well outside GIVEN_DATE_TOLERANCE_DAYS (1), so the old
+(name, date) duplicate check never recognized it as the same record.
+The invoice number itself (already captured in MEDICALCOMMENTS as
+"Invoice: Invoice #607") stayed identical across both writes and is the
+stable anchor the date isn't. Fixed by matching on (name, invoice
+number) when both sides have a resolvable invoice number -- which is
+the normal case -- falling back to the original date-based check only
+when an invoice number isn't available on one/both sides (e.g. older
+records written before invoice tracking, or a DaySmart item not tied to
+any invoice).
+
 DUPLICATE CHECK: reads ASM's existing regimen records via
 ASM_MEDICAL_REPORT_TITLE (see SETUP below) and skips any DaySmart invoice
-item that already has a matching ASM record (same animal, same name, date
-within GIVEN_DATE_TOLERANCE_DAYS via dates_close() -- see
-DUPLICATE-CHECK DATE FORMAT BUG above for why this isn't a plain string
-comparison). If that report can't be read, nothing is written this run --
-writing blind without a working duplicate check is exactly what this
-script exists to prevent. Within a single run, exact repeat items are
-also deduped against each other before the ASM check even runs.
+item that already has a matching ASM record (same animal, same name, AND
+same invoice number when both sides have one -- see DUPLICATE-CHECK
+INVOICE-VS-DATE BUG above -- otherwise date within
+GIVEN_DATE_TOLERANCE_DAYS via dates_close(), see DUPLICATE-CHECK DATE
+FORMAT BUG above for why this isn't a plain string comparison). If that
+report can't be read, nothing is written this run -- writing blind
+without a working duplicate check is exactly what this script exists to
+prevent. Within a single run, exact repeat items are also deduped
+against each other before the ASM check even runs.
 
 SETUP: a custom SQL report must exist in ASM (Reports -> Add report,
 SQL/Advanced type, no criteria) with this exact title:
@@ -95,9 +117,10 @@ SQL/Advanced type, no criteria) with this exact title:
     INNER JOIN animal a ON a.ID = am.AnimalID
     ORDER BY a.ShelterCode
   (MedicalID added 2026-12-01 for the duplicate-record cleanup after the
-  date-format bug above -- not used by this script's own duplicate check,
-  which only needs name/date, but kept in the report for any future
-  cleanup/debugging.)
+  date-format bug above -- not used by this script's own duplicate check.
+  MedicalComments IS used by the duplicate check as of 2026-12-29 -- see
+  DUPLICATE-CHECK INVOICE-VS-DATE BUG above -- to recover the invoice
+  number each record was written under.)
 
 If it's missing or misnamed, this script logs why and writes nothing that
 run.
@@ -175,8 +198,19 @@ def _ci_get(row: dict, *names: str):
     return None
 
 
+_INVOICE_COMMENT_PREFIX = "Invoice: "
+
+
+def _parse_invoice_label(comments: str | None) -> str:
+    """Reverses the "Invoice: <label>" MEDICALCOMMENTS format this script
+    itself writes (see build_rows()) -- returns "" if unparseable/blank,
+    which correctly falls back to date-based matching for those records."""
+    s = (comments or "").strip()
+    return s[len(_INVOICE_COMMENT_PREFIX):].strip() if s.startswith(_INVOICE_COMMENT_PREFIX) else ""
+
+
 def load_asm_existing_medical() -> dict[str, list[dict]] | None:
-    """SHELTERCODE -> list of {id, name, date} regimens already recorded in ASM."""
+    """SHELTERCODE -> list of {id, name, date, invoice} regimens already recorded in ASM."""
     raw = asm.get_report(ASM_MEDICAL_REPORT_TITLE)
     if raw is None:
         return None
@@ -195,6 +229,7 @@ def load_asm_existing_medical() -> dict[str, list[dict]] | None:
             # time, so every later comparison just works.
             "name": html.unescape((_ci_get(row, "MedicalName") or "").strip()),
             "date": _ci_get(row, "MedicalGivenDate"),
+            "invoice": _parse_invoice_label(_ci_get(row, "MedicalComments")),
         })
     log.info("ASM: existing medical regimen records loaded for %d animal(s).", len(by_code))
     return by_code
@@ -241,6 +276,7 @@ def build_rows(
         qty = item.get("quantity", "")
         uom = (item.get("itemUom") or {}).get("label", "")
         dosage = f"{qty} {uom}".strip() if qty else ""
+        invoice_label = (item.get("invoice") or {}).get("label", "")
 
         row = {
             "ANIMALCODE": code,
@@ -248,20 +284,31 @@ def build_rows(
             "MEDICALNAME": name,
             "MEDICALGIVENDATE": date_str,
             "MEDICALDOSAGE": dosage,
-            "MEDICALCOMMENTS": f"Invoice: {(item.get('invoice') or {}).get('label', '')}",
+            "MEDICALCOMMENTS": f"{_INVOICE_COMMENT_PREFIX}{invoice_label}",
         }
 
         existing = asm_existing_medical.get(code, [])
-        # Compare against the RAW DaySmart date (item.get("date", "")), not
-        # the already-ASM-formatted date_str -- dates_close() parses both
-        # sides itself. Comparing date_str (MM/DD/YYYY) against ASM's own
-        # ISO-formatted existing-record date as plain strings is exactly
-        # the DUPLICATE-CHECK DATE FORMAT BUG from the module docstring.
-        if any(
-            e["name"].strip().lower() == name_lower
-            and dates_close(e.get("date"), item.get("date", ""), GIVEN_DATE_TOLERANCE_DAYS)
-            for e in existing
-        ):
+
+        def _is_duplicate(e: dict) -> bool:
+            if e["name"].strip().lower() != name_lower:
+                return False
+            # Prefer matching by invoice number -- the stable anchor. See
+            # DUPLICATE-CHECK INVOICE-VS-DATE BUG in the module docstring:
+            # DaySmart's own reported item date can shift after the fact
+            # (e.g. a staff correction), but the invoice identifier doesn't.
+            if invoice_label and e.get("invoice"):
+                return e["invoice"] == invoice_label
+            # No usable invoice number on one/both sides -- fall back to
+            # the original date-based check. Compare against the RAW
+            # DaySmart date (item.get("date", "")), not the already-
+            # ASM-formatted date_str -- dates_close() parses both sides
+            # itself. Comparing date_str (MM/DD/YYYY) against ASM's own
+            # ISO-formatted existing-record date as plain strings is
+            # exactly the DUPLICATE-CHECK DATE FORMAT BUG from the module
+            # docstring.
+            return dates_close(e.get("date"), item.get("date", ""), GIVEN_DATE_TOLERANCE_DAYS)
+
+        if any(_is_duplicate(e) for e in existing):
             skipped.append(row)
             continue
 
